@@ -41,12 +41,14 @@ menu "App Wi-Fi"
 
         config APP_WIFI_USE_UNIFIED_PROVISIONING
             bool "Unified Provisioning"
+            select ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1
         config APP_WIFI_USE_WAC_PROVISIONING
             bool "Apple WAC Provisioning"
             depends on HAP_MFI_ENABLE
         config APP_WIFI_USE_BOTH_PROVISIONING
             bool "Use Both"
             depends on HAP_MFI_ENABLE
+            select ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1
     endchoice
 
     config APP_WIFI_PROVISIONING_TYPE
