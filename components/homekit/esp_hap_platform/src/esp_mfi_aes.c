@@ -26,7 +26,7 @@
 #include <string.h>
 #include <sys/errno.h>
 
-#include "mbedtls/aes.h"
+#include "psa/crypto.h"
 #include "esp_log.h"
 
 #include "esp_mfi_aes.h"
@@ -104,28 +104,68 @@ int esp_mfi_aes_ctr_update(esp_mfi_aes_ctr_t incontext, const void *insrc, uint1
 {
     int ret = 0;
 
-    if (incontext == NULL)
+    if (incontext == NULL || insrc == NULL || indst == NULL)
         return -EINVAL;
 
     aes_ctr_context_t *context = incontext;
-    size_t offset = 0;
-    uint8_t stream_block[MFI_AES_CTR_SIZE];
-    mbedtls_aes_context ctx;
-    mbedtls_aes_init(&ctx);
+    psa_status_t status = psa_crypto_init();
+    psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+    psa_key_id_t key_id = 0;
+    psa_cipher_operation_t operation = PSA_CIPHER_OPERATION_INIT;
+    size_t output_length = 0;
+    size_t finish_length = 0;
 
-    ret = mbedtls_aes_setkey_enc( &ctx, context->key, 128);
-
-    if (ret != 0) {
-        ESP_LOGE(TAG, "mfi aes setkey[%d]", ret);
+    if (status != PSA_SUCCESS) {
+        ESP_LOGE(TAG, "mfi aes crypto init[%d]", (int)status);
         ret = -EINVAL;
-    } else {
-        ret = mbedtls_aes_crypt_ctr(&ctx, insrclen, &offset, context->nonce, stream_block, (uint8_t *) insrc, indst);
-        if (ret != 0) {
-            ESP_LOGE(TAG, "mfi aes crypt[%d]", ret);
-            ret = -EINVAL;
-        }
+        goto cleanup;
     }
 
+    psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_ENCRYPT);
+    psa_set_key_algorithm(&attributes, PSA_ALG_CTR);
+    psa_set_key_type(&attributes, PSA_KEY_TYPE_AES);
+    psa_set_key_bits(&attributes, MFI_AES_CTR_SIZE * 8);
+
+    status = psa_import_key(&attributes, context->key, MFI_AES_CTR_SIZE, &key_id);
+    if (status != PSA_SUCCESS) {
+        ESP_LOGE(TAG, "mfi aes import key[%d]", (int)status);
+        ret = -EINVAL;
+        goto cleanup;
+    }
+
+    status = psa_cipher_encrypt_setup(&operation, key_id, PSA_ALG_CTR);
+    if (status != PSA_SUCCESS) {
+        ESP_LOGE(TAG, "mfi aes setup[%d]", (int)status);
+        ret = -EINVAL;
+        goto cleanup;
+    }
+
+    status = psa_cipher_set_iv(&operation, context->nonce, MFI_AES_CTR_SIZE);
+    if (status != PSA_SUCCESS) {
+        ESP_LOGE(TAG, "mfi aes set iv[%d]", (int)status);
+        ret = -EINVAL;
+        goto cleanup;
+    }
+
+    status = psa_cipher_update(&operation, insrc, insrclen, indst, insrclen, &output_length);
+    if (status != PSA_SUCCESS) {
+        ESP_LOGE(TAG, "mfi aes update[%d]", (int)status);
+        ret = -EINVAL;
+        goto cleanup;
+    }
+
+    status = psa_cipher_finish(&operation, (uint8_t *) indst + output_length, insrclen - output_length, &finish_length);
+    if (status != PSA_SUCCESS) {
+        ESP_LOGE(TAG, "mfi aes finish[%d]", (int)status);
+        ret = -EINVAL;
+    }
+
+cleanup:
+    psa_reset_key_attributes(&attributes);
+    psa_cipher_abort(&operation);
+    if (key_id) {
+        psa_destroy_key(key_id);
+    }
     return ret;
 }
 

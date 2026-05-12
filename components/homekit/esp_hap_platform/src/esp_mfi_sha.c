@@ -24,17 +24,68 @@
 
 #include <stdlib.h>
 
-#include "mbedtls/sha1.h"
-#include "mbedtls/sha256.h"
-#include "mbedtls/sha512.h"
+#include "psa/crypto.h"
 
 #include "esp_mfi_sha.h"
 
-#ifdef CONFIG_IDF_TARGET_ESP8266
-#define mbedtls_sha512_starts mbedtls_sha512_starts_ret
-#define mbedtls_sha512_update mbedtls_sha512_update_ret
-#define mbedtls_sha512_finish mbedtls_sha512_finish_ret
-#endif
+typedef struct {
+    psa_hash_operation_t operation;
+    psa_algorithm_t alg;
+} mfi_sha_context_t;
+
+static esp_mfi_sha_ctx_t esp_mfi_sha_new(psa_algorithm_t alg)
+{
+    mfi_sha_context_t *context = (mfi_sha_context_t *) calloc(1, sizeof(mfi_sha_context_t));
+    if (!context) {
+        return NULL;
+    }
+    context->operation = (psa_hash_operation_t) PSA_HASH_OPERATION_INIT;
+    context->alg = alg;
+    psa_crypto_init();
+    return context;
+}
+
+static void esp_mfi_sha_free(esp_mfi_sha_ctx_t ctx)
+{
+    if (ctx) {
+        mfi_sha_context_t *context = (mfi_sha_context_t *) ctx;
+        psa_hash_abort(&context->operation);
+        free(ctx);
+    }
+}
+
+static void esp_mfi_sha_init_common(esp_mfi_sha_ctx_t ctx)
+{
+    if (ctx == NULL) {
+        return;
+    }
+
+    mfi_sha_context_t *context = (mfi_sha_context_t *) ctx;
+    psa_hash_abort(&context->operation);
+    context->operation = (psa_hash_operation_t) PSA_HASH_OPERATION_INIT;
+    psa_hash_setup(&context->operation, context->alg);
+}
+
+static void esp_mfi_sha_update_common(esp_mfi_sha_ctx_t ctx, const uint8_t *input, int len)
+{
+    if (ctx == NULL || input == NULL || len < 0) {
+        return;
+    }
+
+    mfi_sha_context_t *context = (mfi_sha_context_t *) ctx;
+    psa_hash_update(&context->operation, input, len);
+}
+
+static void esp_mfi_sha_final_common(esp_mfi_sha_ctx_t ctx, uint8_t *digest)
+{
+    if (ctx == NULL || digest == NULL) {
+        return;
+    }
+
+    mfi_sha_context_t *context = (mfi_sha_context_t *) ctx;
+    size_t digest_len = 0;
+    psa_hash_finish(&context->operation, digest, PSA_HASH_LENGTH(context->alg), &digest_len);
+}
 
 /**
  * @bref Create SHA1 context
@@ -45,10 +96,7 @@
  */
 esp_mfi_sha_ctx_t esp_mfi_sha1_new(void)
 {
-    mbedtls_sha1_context *context = NULL;
-    context = (mbedtls_sha1_context *) malloc(sizeof(mbedtls_sha1_context));
-    mbedtls_sha1_init(context);
-    return context;
+    return esp_mfi_sha_new(PSA_ALG_SHA_1);
 }
 
 /**
@@ -60,10 +108,7 @@ esp_mfi_sha_ctx_t esp_mfi_sha1_new(void)
  */
 void esp_mfi_sha1_free(esp_mfi_sha_ctx_t ctx)
 {
-    if (ctx) {
-        mbedtls_sha1_free( (mbedtls_sha1_context *)ctx);
-        free(ctx);
-    }
+    esp_mfi_sha_free(ctx);
 }
 
 /**
@@ -75,10 +120,7 @@ void esp_mfi_sha1_free(esp_mfi_sha_ctx_t ctx)
  */
 void esp_mfi_sha1_init(esp_mfi_sha_ctx_t ctx)
 {
-    if (ctx == NULL)
-        return;
-
-    mbedtls_sha1_starts((mbedtls_sha1_context *) ctx);
+    esp_mfi_sha_init_common(ctx);
 }
 
 /**
@@ -92,10 +134,7 @@ void esp_mfi_sha1_init(esp_mfi_sha_ctx_t ctx)
  */
 void esp_mfi_sha1_update(esp_mfi_sha_ctx_t ctx, const uint8_t * msg, int len)
 {
-    if (ctx == NULL || msg == NULL)
-        return;
-
-    mbedtls_sha1_update((mbedtls_sha1_context *) ctx, msg, len);
+    esp_mfi_sha_update_common(ctx, msg, len);
 }
 
 /**
@@ -108,10 +147,7 @@ void esp_mfi_sha1_update(esp_mfi_sha_ctx_t ctx, const uint8_t * msg, int len)
  */
 void esp_mfi_sha1_final(esp_mfi_sha_ctx_t ctx, uint8_t *digest)
 {
-    if (ctx == NULL || digest == NULL)
-        return;
-
-    mbedtls_sha1_finish((mbedtls_sha1_context *) ctx, digest);
+    esp_mfi_sha_final_common(ctx, digest);
 }
 
 /*
@@ -127,10 +163,7 @@ void esp_mfi_sha1_final(esp_mfi_sha_ctx_t ctx, uint8_t *digest)
  */
 esp_mfi_sha_ctx_t esp_mfi_sha256_new(void)
 {
-    mbedtls_sha256_context *context = NULL;
-    context = (mbedtls_sha256_context *) malloc(sizeof(mbedtls_sha256_context));
-    mbedtls_sha256_init(context);
-    return context;
+    return esp_mfi_sha_new(PSA_ALG_SHA_256);
 }
 
 /**
@@ -142,10 +175,7 @@ esp_mfi_sha_ctx_t esp_mfi_sha256_new(void)
  */
 void esp_mfi_sha256_free(esp_mfi_sha_ctx_t ctx)
 {
-    if (ctx) {
-        mbedtls_sha256_free((mbedtls_sha256_context *)ctx);
-        free(ctx);
-    }
+    esp_mfi_sha_free(ctx);
 }
 
 /**
@@ -157,10 +187,7 @@ void esp_mfi_sha256_free(esp_mfi_sha_ctx_t ctx)
  */
 void esp_mfi_sha256_init(esp_mfi_sha_ctx_t ctx)
 {
-    if (ctx == NULL)
-        return;
-
-    mbedtls_sha256_starts((mbedtls_sha256_context *) ctx, 0);
+    esp_mfi_sha_init_common(ctx);
 }
 
 /**
@@ -174,10 +201,7 @@ void esp_mfi_sha256_init(esp_mfi_sha_ctx_t ctx)
  */
 void esp_mfi_sha256_update(esp_mfi_sha_ctx_t ctx, const uint8_t *input, int len)
 {
-    if (ctx == NULL || input == NULL)
-        return;
-
-    mbedtls_sha256_update((mbedtls_sha256_context *) ctx, input, len);
+    esp_mfi_sha_update_common(ctx, input, len);
 }
 
 /**
@@ -190,10 +214,7 @@ void esp_mfi_sha256_update(esp_mfi_sha_ctx_t ctx, const uint8_t *input, int len)
  */
 void esp_mfi_sha256_final(esp_mfi_sha_ctx_t ctx, uint8_t *digest)
 {
-    if (ctx == NULL || digest == NULL)
-        return;
-
-    mbedtls_sha256_finish((mbedtls_sha256_context *) ctx, digest);
+    esp_mfi_sha_final_common(ctx, digest);
 }
 
 /*
@@ -209,10 +230,7 @@ void esp_mfi_sha256_final(esp_mfi_sha_ctx_t ctx, uint8_t *digest)
  */
 esp_mfi_sha_ctx_t esp_mfi_sha512_new(void)
 {
-    mbedtls_sha512_context *context = NULL;
-    context = (mbedtls_sha512_context *) malloc(sizeof(mbedtls_sha512_context));
-    mbedtls_sha512_init(context);
-    return context;
+    return esp_mfi_sha_new(PSA_ALG_SHA_512);
 }
 
 /**
@@ -224,10 +242,7 @@ esp_mfi_sha_ctx_t esp_mfi_sha512_new(void)
  */
 void esp_mfi_sha512_free(esp_mfi_sha_ctx_t ctx)
 {
-    if (ctx) {
-        mbedtls_sha512_free((mbedtls_sha512_context *)ctx);
-        free(ctx);
-    }
+    esp_mfi_sha_free(ctx);
 }
 
 /**
@@ -239,10 +254,7 @@ void esp_mfi_sha512_free(esp_mfi_sha_ctx_t ctx)
  */
 void esp_mfi_sha512_init(esp_mfi_sha_ctx_t ctx)
 {
-    if (ctx == NULL)
-        return;
-
-    mbedtls_sha512_starts((mbedtls_sha512_context *) ctx, 0);
+    esp_mfi_sha_init_common(ctx);
 }
 
 /**
@@ -256,10 +268,7 @@ void esp_mfi_sha512_init(esp_mfi_sha_ctx_t ctx)
  */
 void esp_mfi_sha512_update(esp_mfi_sha_ctx_t ctx, const uint8_t *input, int len)
 {
-    if (ctx == NULL || input == NULL)
-        return;
-
-    mbedtls_sha512_update((mbedtls_sha512_context *) ctx, input, len);
+    esp_mfi_sha_update_common(ctx, input, len);
 }
 
 /**
@@ -272,8 +281,5 @@ void esp_mfi_sha512_update(esp_mfi_sha_ctx_t ctx, const uint8_t *input, int len)
  */
 void esp_mfi_sha512_final(esp_mfi_sha_ctx_t ctx, uint8_t *digest)
 {
-    if (ctx == NULL || digest == NULL)
-        return;
-
-    mbedtls_sha512_finish((mbedtls_sha512_context *) ctx, digest);
+    esp_mfi_sha_final_common(ctx, digest);
 }
