@@ -24,6 +24,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#include <limits.h>
 #include <esp_hap_pair_common.h>
 
 void hap_tlv_data_init(hap_tlv_data_t *tlv_data, uint8_t *buf, int buf_size)
@@ -96,8 +97,19 @@ int get_value_from_tlv(uint8_t *buf, int buflen, uint8_t type, void *val, int va
 
 int add_tlv(hap_tlv_data_t *tlv_data, uint8_t type, int len, void *val)
 {
-	if(!tlv_data->bufptr || ((len + 2) > (tlv_data->bufsize - tlv_data->curlen)))
+	if (!tlv_data || !tlv_data->bufptr || len < 0 ||
+			tlv_data->bufsize < 0 || tlv_data->curlen < 0 ||
+			tlv_data->curlen > tlv_data->bufsize ||
+			(!val && len > 0))
 		return -1;
+
+	int fragments = (len == 0) ? 1 : ((len / 255) + ((len % 255) ? 1 : 0));
+	if (fragments > (INT_MAX / 2) || len > (INT_MAX - (fragments * 2)))
+		return -1;
+	int required = len + (fragments * 2);
+	if (required > (tlv_data->bufsize - tlv_data->curlen))
+		return -1;
+
 	uint8_t *buf_ptr = (uint8_t *)val;
 	int orig_len = tlv_data->curlen;
 	do {
@@ -108,9 +120,11 @@ int add_tlv(hap_tlv_data_t *tlv_data, uint8_t type, int len, void *val)
 		else
 			tmp_len = len;
 		tlv_data->bufptr[tlv_data->curlen++] = tmp_len;
-		memcpy(&tlv_data->bufptr[tlv_data->curlen], buf_ptr, tmp_len);
+		if (tmp_len) {
+			memcpy(&tlv_data->bufptr[tlv_data->curlen], buf_ptr, tmp_len);
+			buf_ptr += tmp_len;
+		}
 		tlv_data->curlen += tmp_len;
-		buf_ptr += tmp_len;
 		len -= tmp_len;
 	} while (len);
 	return tlv_data->curlen - orig_len;
