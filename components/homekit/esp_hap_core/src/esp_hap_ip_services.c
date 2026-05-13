@@ -22,6 +22,7 @@
  *
  */
 
+#include <stdlib.h>
 #include <json_generator.h>
 #include <json_parser.h>
 #include <hap_platform_memory.h>
@@ -432,10 +433,10 @@ static int hap_prepare_serv_db(__hap_serv_t *hs, json_gen_str_t *jptr, int sessi
 	json_gen_start_object(jptr);
 	json_gen_obj_set_int(jptr, "iid", hs->iid);
 	json_gen_obj_set_string(jptr, "type", hs->type_uuid);
-	if (hs->hidden)
-		json_gen_obj_set_bool(jptr, "hidden", "true");
-	if (hs->primary)
-		json_gen_obj_set_bool(jptr, "primary", "true");
+		if (hs->hidden)
+			json_gen_obj_set_bool(jptr, "hidden", true);
+		if (hs->primary)
+			json_gen_obj_set_bool(jptr, "primary", true);
     if (hs->linked_servs) {
         hap_linked_serv_t *linked = hs->linked_servs;
         json_gen_push_array(jptr, "linked");
@@ -1093,14 +1094,34 @@ static int hap_http_get_characteristics(httpd_req_t *req)
 	 */
 	int char_cnt = 0;
 	char *val_ptr = val;
-	/* We do not do any error checking here and just assume that the id
-	 * tag has a characteristic list which is a comma separated list
-	 * of <aid>.<iid> elements
-	 */
-	char *p = strsep(&val_ptr, ",");
-	while (p) {
+	while (*val_ptr) {
+		char *end = NULL;
+		long aid = strtol(val_ptr, &end, 10);
+		if ((end == val_ptr) || (*end != '.') || (aid <= 0)) {
+			httpd_resp_set_status(req, HTTPD_400);
+			httpd_resp_set_type(req, "application/hap+json");
+			snprintf(outbuf, sizeof(outbuf),"{\"status\":-70410}");
+			httpd_resp_send(req, outbuf, strlen(outbuf));
+			goto get_char_return;
+		}
+		val_ptr = end + 1;
+		long iid = strtol(val_ptr, &end, 10);
+		if ((end == val_ptr) || ((*end != ',') && (*end != '\0')) || (iid <= 0)) {
+			httpd_resp_set_status(req, HTTPD_400);
+			httpd_resp_set_type(req, "application/hap+json");
+			snprintf(outbuf, sizeof(outbuf),"{\"status\":-70410}");
+			httpd_resp_send(req, outbuf, strlen(outbuf));
+			goto get_char_return;
+		}
 		char_cnt++;
-		p = strsep(&val_ptr, ",");
+		val_ptr = (*end == ',') ? end + 1 : end;
+	}
+	if (!char_cnt) {
+		httpd_resp_set_status(req, HTTPD_400);
+		httpd_resp_set_type(req, "application/hap+json");
+		snprintf(outbuf, sizeof(outbuf),"{\"status\":-70410}");
+		httpd_resp_send(req, outbuf, strlen(outbuf));
+		goto get_char_return;
 	}
 
 	/* Normally, it would have been fine to just go on parsing the
@@ -1141,18 +1162,18 @@ static int hap_http_get_characteristics(httpd_req_t *req)
 	 * would be redundant
 	 */
 	httpd_query_key_value(url_query_str, "id", val, strlen(uri) + 1);
-    char_cnt = 0;
+	char_cnt = 0;
 	int aid, iid;
 	val_ptr = val;
 	/* Parse the AIDs and IIDs in the "id" field and fetch the
 	 * characteristic pointer for each
 	 */
-	p = strsep(&val_ptr, ".");
-	while (p) {
-		aid = atoi(p);
-		p = strsep(&val_ptr, ",");
-		iid = atoi(p);
-		p = strsep(&val_ptr, ".");
+	while (*val_ptr) {
+		char *end = NULL;
+		aid = (int)strtol(val_ptr, &end, 10);
+		val_ptr = end + 1;
+		iid = (int)strtol(val_ptr, &end, 10);
+		val_ptr = (*end == ',') ? end + 1 : end;
 		hap_char_t *hc = hap_acc_get_char_by_iid(hap_acc_get_by_aid(aid), iid);
 		if (!hc) {
 			hap_set_char_report_status(&include_status, &jstr,
@@ -1430,7 +1451,7 @@ static void hap_send_notification(void *arg)
 		int fd = session->conn_identifier;
 #define HTTPD_HDR_STR      "EVENT/1.0 200 OK\r\n"                   \
 		"Content-Type: application/hap+json\r\n"           \
-		"Content-Length: %d\r\n"
+		"Content-Length: %zu\r\n"
 		char notif_json[1024];
 		json_gen_str_t jstr;
 		json_gen_str_start(&jstr, notif_json, sizeof(notif_json), NULL, NULL);

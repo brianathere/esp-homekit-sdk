@@ -81,6 +81,16 @@ static inline int mu_bn_a_add_b_mod_c(mu_bn_t *result, mu_bn_t *a, mu_bn_t *b, m
 		return 1;
 	return BN_mod(result, result, c, ctx);
 }
+
+static inline int mu_bn_cmp(mu_bn_t *a, mu_bn_t *b)
+{
+	return BN_cmp(a, b);
+}
+
+static inline int mu_bn_is_zero(mu_bn_t *bn)
+{
+	return BN_is_zero(bn);
+}
 #endif /* BIGNUM_OPENSSL */
 
 
@@ -244,6 +254,16 @@ static inline int mu_bn_a_add_b_mod_c(mu_bn_t *result, mu_bn_t *a, mu_bn_t *b, m
     rtc_clk_cpu_freq_set(RTC_CPU_FREQ_80M);
 #endif
     return res;
+}
+
+static inline int mu_bn_cmp(mu_bn_t *a, mu_bn_t *b)
+{
+	return mbedtls_mpi_cmp_mpi(a, b);
+}
+
+static inline int mu_bn_is_zero(mu_bn_t *bn)
+{
+	return mbedtls_mpi_cmp_int(bn, 0) == 0;
 }
 #endif /* BIGNUM_MBEDTLS */
 #endif /* ! _MU_BIGNUM_H_ */

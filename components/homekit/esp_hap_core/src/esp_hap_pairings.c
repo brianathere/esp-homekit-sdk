@@ -80,11 +80,12 @@ void hap_remove_all_controllers()
 }
 static int hap_process_pair_remove(uint8_t *buf, int inlen, int bufsize, int *outlen)
 {
-    bool acc_unpaired = false;
+	bool acc_unpaired = false;
 	char ctrl_id[HAP_CTRL_ID_LEN];
 	memset(ctrl_id, 0, HAP_CTRL_ID_LEN);
-	if (get_value_from_tlv(buf, inlen, kTLVType_Identifier,
-					ctrl_id, sizeof(ctrl_id)) < 0) {
+	int ctrl_id_len = get_value_from_tlv(buf, inlen, kTLVType_Identifier,
+					ctrl_id, sizeof(ctrl_id));
+	if ((ctrl_id_len <= 0) || (ctrl_id_len >= HAP_CTRL_ID_LEN)) {
 		ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Identifier not found");
 		hap_prepare_error_tlv(STATE_M2, kTLVError_Unknown, buf, bufsize, outlen);
 		return HAP_FAIL;
@@ -92,6 +93,10 @@ static int hap_process_pair_remove(uint8_t *buf, int inlen, int bufsize, int *ou
 
 	ESP_MFI_DEBUG(ESP_MFI_DEBUG_INFO, "Removing Controller %s", ctrl_id);
 	hap_ctrl_data_t *ctrl = hap_get_controller(ctrl_id);
+	if (!ctrl) {
+		hap_prepare_error_tlv(STATE_M2, kTLVError_Unknown, buf, bufsize, outlen);
+		return HAP_FAIL;
+	}
 	hap_close_sessions_of_ctrl(ctrl);
 	hap_controller_remove(ctrl);
 
@@ -127,14 +132,20 @@ static int hap_process_pair_add(uint8_t *buf, int inlen, int bufsize, int *outle
 	uint8_t ltpkc[ED_KEY_LEN];
 	uint8_t perms;
 	memset(ctrl_id, 0, HAP_CTRL_ID_LEN);
-	if ((get_value_from_tlv(buf, inlen, kTLVType_Identifier,
-						ctrl_id, sizeof(ctrl_id)) < 0) ||
+	int ctrl_id_len;
+	if (((ctrl_id_len = get_value_from_tlv(buf, inlen, kTLVType_Identifier,
+						ctrl_id, sizeof(ctrl_id))) < 0) ||
 		(get_value_from_tlv(buf, inlen, kTLVType_PublicKey,
-				    ltpkc, sizeof(ltpkc)) < 0) ||
+				    ltpkc, sizeof(ltpkc)) != sizeof(ltpkc)) ||
 		 (get_value_from_tlv(buf, inlen, kTLVType_Permissions,
-				     &perms, sizeof(perms)) < 0)) {
+					     &perms, sizeof(perms)) < 0)) {
 		ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Invalid TLVs received");
 		hap_prepare_error_tlv(STATE_M4, kTLVError_Unknown, buf, bufsize, outlen);
+		return HAP_FAIL;
+	}
+	if ((ctrl_id_len <= 0) || (ctrl_id_len >= HAP_CTRL_ID_LEN)) {
+		ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Invalid controller identifier length");
+		hap_prepare_error_tlv(STATE_M2, kTLVError_Unknown, buf, bufsize, outlen);
 		return HAP_FAIL;
 	}
 
@@ -157,7 +168,8 @@ static int hap_process_pair_add(uint8_t *buf, int inlen, int bufsize, int *outle
 			hap_prepare_error_tlv(STATE_M2, kTLVError_MaxPeers, buf, bufsize, outlen);
 			return HAP_FAIL;
 		}
-		strcpy(ctrl->info.id, ctrl_id);
+		memcpy(ctrl->info.id, ctrl_id, ctrl_id_len);
+		ctrl->info.id[ctrl_id_len] = 0;
 		memcpy(ctrl->info.ltpk, ltpkc, ED_KEY_LEN);
 		ctrl->info.perms = perms;
 		hap_controller_save(ctrl);

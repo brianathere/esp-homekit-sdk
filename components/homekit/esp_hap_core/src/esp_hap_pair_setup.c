@@ -231,27 +231,36 @@ static int hap_pair_setup_process_srp_verify(pair_setup_ctx_t *ps_ctx, uint8_t *
 	char ctrl_proof[64];
 	int ctrl_proof_len;
 
-	if ((get_value_from_tlv(buf, inlen, kTLVType_State, &state, sizeof(state)) < 0) ||
-		((ctrl_public_key_len = get_value_from_tlv(buf, inlen, kTLVType_PublicKey,
-				ctrl_public_key, sizeof(ctrl_public_key))) < 0) ||
-		((ctrl_proof_len = get_value_from_tlv(buf, inlen, kTLVType_Proof,
-				ctrl_proof, sizeof(ctrl_proof))) < 0)) {
+		if ((get_value_from_tlv(buf, inlen, kTLVType_State, &state, sizeof(state)) < 0) ||
+			((ctrl_public_key_len = get_value_from_tlv(buf, inlen, kTLVType_PublicKey,
+					ctrl_public_key, sizeof(ctrl_public_key))) < 0) ||
+			((ctrl_proof_len = get_value_from_tlv(buf, inlen, kTLVType_Proof,
+					ctrl_proof, sizeof(ctrl_proof))) < 0)) {
 		ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Invalid TLVs received");
 		hap_prepare_error_tlv(STATE_M4, kTLVError_Unknown, buf, bufsize, outlen);
 		return HAP_FAIL;
-	}
-	if (state != STATE_M3) {
-		ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Incorrect State received");
-		hap_prepare_error_tlv(STATE_M4, kTLVError_Unknown, buf, bufsize, outlen);
+		}
+		if ((ctrl_public_key_len != sizeof(ctrl_public_key)) || (ctrl_proof_len != sizeof(ctrl_proof))) {
+			ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Invalid SRP TLV lengths");
+			hap_prepare_error_tlv(STATE_M4, kTLVError_Authentication, buf, bufsize, outlen);
+			return HAP_FAIL;
+		}
+		if (state != STATE_M3) {
+			ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Incorrect State received");
+			hap_prepare_error_tlv(STATE_M4, kTLVError_Unknown, buf, bufsize, outlen);
 		return HAP_FAIL;
 	}
 	ESP_MFI_DEBUG(ESP_MFI_DEBUG_INFO, "Pair Setup M3 Received");
 
-	hex_dbg_with_name("ctrl_srp_public_key", (uint8_t *)ctrl_public_key, ctrl_public_key_len);
-	hex_dbg_with_name("ctrl_proof", (uint8_t *)ctrl_proof, ctrl_proof_len);
-    mu_srp_get_session_key(&ps_ctx->srp_hd, ctrl_public_key, ctrl_public_key_len, &ps_ctx->shared_secret, &ps_ctx->secret_len);
-    char host_proof[SHA512HashSize];
-    int ret = mu_srp_exchange_proofs(&ps_ctx->srp_hd, "Pair-Setup", ctrl_proof, host_proof);
+		hex_dbg_with_name("ctrl_srp_public_key", (uint8_t *)ctrl_public_key, ctrl_public_key_len);
+		hex_dbg_with_name("ctrl_proof", (uint8_t *)ctrl_proof, ctrl_proof_len);
+	    if (mu_srp_get_session_key(&ps_ctx->srp_hd, ctrl_public_key, ctrl_public_key_len, &ps_ctx->shared_secret, &ps_ctx->secret_len) != 0) {
+			ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Invalid SRP public key");
+			hap_prepare_error_tlv(STATE_M4, kTLVError_Authentication, buf, bufsize, outlen);
+			return HAP_FAIL;
+		}
+	    char host_proof[SHA512HashSize];
+	    int ret = mu_srp_exchange_proofs(&ps_ctx->srp_hd, "Pair-Setup", ctrl_proof, host_proof);
     if (ret != 1) {
 		ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "SRP Verify: Controller Authentication failed");
 		hap_prepare_error_tlv(STATE_M4, kTLVError_Authentication, buf, bufsize, outlen);
@@ -304,13 +313,18 @@ static int hap_pair_setup_process_exchange(pair_setup_ctx_t *ps_ctx, uint8_t *bu
 		return HAP_FAIL;
 	}
 	hex_dbg_with_name("recv_encrypted_data", edata, edata_len);
-	if (state != STATE_M5) {
-		ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Incorrect State received");
-		hap_prepare_error_tlv(STATE_M6, kTLVError_Unknown, buf, bufsize, outlen);
-		return HAP_FAIL;
-    }
-	ESP_MFI_DEBUG(ESP_MFI_DEBUG_INFO, "Pair Setup M5 Received");
-    edata_len -= 16; /* 16 bytes for the authTag */
+		if (state != STATE_M5) {
+			ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Incorrect State received");
+			hap_prepare_error_tlv(STATE_M6, kTLVError_Unknown, buf, bufsize, outlen);
+			return HAP_FAIL;
+	    }
+		ESP_MFI_DEBUG(ESP_MFI_DEBUG_INFO, "Pair Setup M5 Received");
+		if (edata_len < POLY_AUTHTAG_LEN) {
+			ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Encrypted data shorter than auth tag");
+			hap_prepare_error_tlv(STATE_M6, kTLVError_Authentication, buf, bufsize, outlen);
+			return HAP_FAIL;
+		}
+	    edata_len -= 16; /* 16 bytes for the authTag */
     uint8_t newnonce[12];
     memset(newnonce, 0, sizeof newnonce);
     memcpy(newnonce+4, (uint8_t *)PS_NONCE2, 8);
@@ -325,17 +339,22 @@ static int hap_pair_setup_process_exchange(pair_setup_ctx_t *ps_ctx, uint8_t *bu
 	int ctrl_id_len;
 	unsigned char ed_sign[64];
     unsigned long long ed_sign_len;
-	if (((ctrl_id_len = get_value_from_tlv(edata, edata_len, kTLVType_Identifier,
-					ps_ctx->ctrl->info.id, sizeof(ps_ctx->ctrl->info.id))) < 0) ||
-			(get_value_from_tlv(edata, edata_len, kTLVType_PublicKey,
-					    ps_ctx->ctrl->info.ltpk, ED_KEY_LEN) != ED_KEY_LEN) ||
-			(get_value_from_tlv(edata, edata_len, kTLVType_Signature,
-					    ed_sign, sizeof(ed_sign)) != sizeof(ed_sign))) {
+		if (((ctrl_id_len = get_value_from_tlv(edata, edata_len, kTLVType_Identifier,
+						ps_ctx->ctrl->info.id, sizeof(ps_ctx->ctrl->info.id))) < 0) ||
+				(get_value_from_tlv(edata, edata_len, kTLVType_PublicKey,
+						    ps_ctx->ctrl->info.ltpk, ED_KEY_LEN) != ED_KEY_LEN) ||
+				(get_value_from_tlv(edata, edata_len, kTLVType_Signature,
+						    ed_sign, sizeof(ed_sign)) != sizeof(ed_sign))) {
 		ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Invalid subTLV received");
-		hap_prepare_error_tlv(STATE_M6, kTLVError_Authentication, buf, bufsize, outlen);
-		return HAP_FAIL;
-	}
-	ps_ctx->ctrl->info.id[ctrl_id_len] = 0; /* NULL termination */
+			hap_prepare_error_tlv(STATE_M6, kTLVError_Authentication, buf, bufsize, outlen);
+			return HAP_FAIL;
+		}
+		if ((ctrl_id_len <= 0) || (ctrl_id_len >= HAP_CTRL_ID_LEN)) {
+			ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Invalid controller identifier length");
+			hap_prepare_error_tlv(STATE_M6, kTLVError_Authentication, buf, bufsize, outlen);
+			return HAP_FAIL;
+		}
+		ps_ctx->ctrl->info.id[ctrl_id_len] = 0; /* NULL termination */
 	hex_dbg_with_name("ctrl_id", (uint8_t *)ps_ctx->ctrl->info.id, ctrl_id_len);
 	hex_dbg_with_name("ltpkc", ps_ctx->ctrl->info.ltpk, ED_KEY_LEN);
 	hex_dbg_with_name("ctrl_sign", ed_sign, sizeof(ed_sign));

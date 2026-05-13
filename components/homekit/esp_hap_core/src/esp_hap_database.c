@@ -267,16 +267,28 @@ int hap_database_init(void)
     uint8_t id[6];
     size_t val_size = sizeof(id);
     if (hap_keystore_get(HAP_KEYSTORE_NAMESPACE_HAPMAIN, HAP_KEY_ACC_ID, id, &val_size) == HAP_SUCCESS) {
-        val_size = sizeof(hap_priv.ltska);
-        hap_keystore_get(HAP_KEYSTORE_NAMESPACE_HAPMAIN, HAP_KEY_LTSKA, hap_priv.ltska, &val_size);
+        size_t ltska_size = sizeof(hap_priv.ltska);
+        if (hap_keystore_get(HAP_KEYSTORE_NAMESPACE_HAPMAIN, HAP_KEY_LTSKA, hap_priv.ltska, &ltska_size) != HAP_SUCCESS) {
+            return HAP_FAIL;
+        }
         val_size = sizeof(hap_priv.ltpka);
-        hap_keystore_get(HAP_KEYSTORE_NAMESPACE_HAPMAIN, HAP_KEY_LTPKA, hap_priv.ltpka, &val_size);
+        if (hap_keystore_get(HAP_KEYSTORE_NAMESPACE_HAPMAIN, HAP_KEY_LTPKA, hap_priv.ltpka, &val_size) != HAP_SUCCESS) {
+            return HAP_FAIL;
+        }
+        if (val_size != sizeof(hap_priv.ltpka)) {
+            return HAP_FAIL;
+        }
+        if (ltska_size == ED_KEY_LEN) {
+            memcpy(hap_priv.ltska + ED_KEY_LEN, hap_priv.ltpka, sizeof(hap_priv.ltpka));
+            hap_keystore_set(HAP_KEYSTORE_NAMESPACE_HAPMAIN, HAP_KEY_LTSKA, hap_priv.ltska, sizeof(hap_priv.ltska));
+        } else if (ltska_size != sizeof(hap_priv.ltska)) {
+            return HAP_FAIL;
+        }
     } else {
         /* If the accessory ID is not found in keystore, create and store a new random ID */
 	    esp_mfi_get_random(id, sizeof(id));
         hap_keystore_set(HAP_KEYSTORE_NAMESPACE_HAPMAIN, HAP_KEY_ACC_ID, id, sizeof(id));
         /* Also create a new ED25519 key pair */
-	    esp_mfi_get_random(hap_priv.ltska, sizeof(hap_priv.ltska));
         crypto_sign_ed25519_keypair(hap_priv.ltpka, hap_priv.ltska);
         hap_keystore_set(HAP_KEYSTORE_NAMESPACE_HAPMAIN, HAP_KEY_LTSKA, hap_priv.ltska, sizeof(hap_priv.ltska));
         hap_keystore_set(HAP_KEYSTORE_NAMESPACE_HAPMAIN, HAP_KEY_LTPKA, hap_priv.ltpka, sizeof(hap_priv.ltpka));

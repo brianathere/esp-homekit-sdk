@@ -28,6 +28,7 @@
 #include <esp_hap_controllers.h>
 #define ENCRYPT_KEY_LEN		32
 #define POLY_AUTHTAG_LEN	16
+#define HAP_MAX_SECURE_MESSAGE_SIZE	1024
 #define CURVE_KEY_LEN		32
 #define ED_SIGN_LEN		64
 #define NONCE_LEN		8
@@ -101,8 +102,11 @@ typedef struct {
 	hap_ctrl_data_t *ctrl;
     uint64_t pid;
     int64_t ttl;
-    int64_t prepare_time;
-	/* TODO: As of now, this identifier will be the socket
+	    int64_t prepare_time;
+		uint16_t decrypt_pkt_size;
+		uint16_t decrypt_bytes_read;
+		uint8_t decrypt_frame[HAP_MAX_SECURE_MESSAGE_SIZE + POLY_AUTHTAG_LEN];
+		/* TODO: As of now, this identifier will be the socket
 	 * number, since only http is supported.
 	 * Need to make this generic later.
 	 */

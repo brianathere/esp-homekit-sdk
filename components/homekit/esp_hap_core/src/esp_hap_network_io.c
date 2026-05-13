@@ -34,7 +34,7 @@
 #include <esp_hap_pair_common.h>
 #include <esp_hap_pair_verify.h>
 
-#define HAP_MAX_NW_FRAME_SIZE	1024 /* As per HAP Specifications */
+#define HAP_MAX_NW_FRAME_SIZE	HAP_MAX_SECURE_MESSAGE_SIZE /* As per HAP Specifications */
 #define AUTH_TAG_LEN            16
 typedef struct {
 	uint8_t pkt_size[2];
@@ -45,13 +45,6 @@ typedef struct {
 	 */
 	uint8_t poly_auth_tag[AUTH_TAG_LEN];
 } hap_encrypt_frame_t;
-
-typedef struct {
-	uint16_t pkt_size;
-	uint16_t bytes_read;
-	uint8_t data[HAP_MAX_NW_FRAME_SIZE + AUTH_TAG_LEN];
-	hap_secure_session_t *session;
-} hap_decrypt_frame_t;
 
 typedef int (*hap_decrypt_read_fn_t) (uint8_t *buf, int buf_size, void *context);
 static int min(int val1, int val2)
@@ -74,7 +67,7 @@ static int hap_httpd_raw_recv(uint8_t *buf, int buf_size, void *context)
 int hap_encrypt_data(hap_encrypt_frame_t *frame, hap_secure_session_t *session,
 		uint8_t *buf, int buflen)
 {
-	if (!session)
+	if (!session || buflen < 0 || buflen > HAP_MAX_NW_FRAME_SIZE)
 		return HAP_FAIL;
 	put_u16_le(frame->pkt_size, buflen);
 	/* Encrypt the received data as per Chacha20-Poly1305 AEAD algorithm.
@@ -105,52 +98,54 @@ static int hap_session_error(hap_secure_session_t *session)
 	return HAP_FAIL;
 }
 
-int hap_decrypt_data(hap_decrypt_frame_t *frame, hap_secure_session_t *session,
+int hap_decrypt_data(hap_secure_session_t *session,
 	void *buf, int buf_size, hap_decrypt_read_fn_t read_fn, void *context)
 {
-	if (!frame || !session)
+	if (!session || !buf || buf_size <= 0)
 		return -1;
-	if (frame->session != session) {
-		memset(frame, 0, sizeof(hap_decrypt_frame_t));
-		frame->session = session;
-	}
-	if ((frame->pkt_size - frame->bytes_read) == 0) {
-		if (read_fn(frame->data, 2, context) < 2)
+	if ((session->decrypt_pkt_size - session->decrypt_bytes_read) == 0) {
+		if (read_fn(session->decrypt_frame, 2, context) < 2)
 			return hap_session_error(session);
 
-		frame->pkt_size = get_u16_le(frame->data);
-		frame->bytes_read = 0;
-		uint16_t bytes_to_read = frame->pkt_size + AUTH_TAG_LEN; /* +AUTH_TAG_LEN as the receivedd packet will also have the auth Tag */
+		session->decrypt_pkt_size = get_u16_le(session->decrypt_frame);
+		if (session->decrypt_pkt_size > HAP_MAX_NW_FRAME_SIZE) {
+			ESP_MFI_DEBUG(ESP_MFI_DEBUG_INFO, "Secure message frame too large");
+			return hap_session_error(session);
+		}
+		session->decrypt_bytes_read = 0;
+		size_t bytes_to_read = (size_t)session->decrypt_pkt_size + AUTH_TAG_LEN; /* +AUTH_TAG_LEN as the received packet will also have the auth tag */
 		while (bytes_to_read) {
-			int num_bytes = read_fn(&frame->data[frame->bytes_read],
-					bytes_to_read, context);
+			int num_bytes = read_fn(&session->decrypt_frame[session->decrypt_bytes_read],
+					(int)bytes_to_read, context);
 			if (num_bytes <= 0)
 				return hap_session_error(session);
+			if ((size_t)num_bytes > bytes_to_read)
+				return hap_session_error(session);
 			bytes_to_read -= num_bytes;
-			frame->bytes_read += num_bytes;
+			session->decrypt_bytes_read += num_bytes;
 		}
-		frame->bytes_read -= AUTH_TAG_LEN; /* -AUTH_TAG_LEN to get only the data length */
+		session->decrypt_bytes_read -= AUTH_TAG_LEN; /* -AUTH_TAG_LEN to get only the data length */
 		uint8_t aad[2];
         int ret;
-		put_u16_le(aad, frame->pkt_size); /* Packet size is the AAD for AEAD */
+		put_u16_le(aad, session->decrypt_pkt_size); /* Packet size is the AAD for AEAD */
         uint8_t newnonce[12];
         memset(newnonce, 0, sizeof newnonce);
         memcpy(newnonce+4, session->decrypt_nonce, 8);
-        ret = crypto_aead_chacha20poly1305_ietf_decrypt_detached(frame->data, NULL, frame->data, frame->pkt_size,
-                    &frame->data[frame->bytes_read], aad, 2, newnonce, session->decrypt_key);
+        ret = crypto_aead_chacha20poly1305_ietf_decrypt_detached(session->decrypt_frame, NULL, session->decrypt_frame, session->decrypt_pkt_size,
+                    &session->decrypt_frame[session->decrypt_bytes_read], aad, 2, newnonce, session->decrypt_key);
         if (ret != 0) { 
 			ESP_MFI_DEBUG(ESP_MFI_DEBUG_INFO, "AEAD decryption failure");
 			return hap_session_error(session);
 		}
-		frame->bytes_read = 0;
+		session->decrypt_bytes_read = 0;
 		/* Increment nonce after every frame */
 		int64_t int_nonce = get_u64_le(session->decrypt_nonce);
 		int_nonce++;
 		put_u64_le(session->decrypt_nonce, int_nonce);
 	}
-	int bytes = min(frame->pkt_size - frame->bytes_read, buf_size);
-	memcpy(buf, &frame->data[frame->bytes_read], bytes);
-	frame->bytes_read += bytes;
+	int bytes = min(session->decrypt_pkt_size - session->decrypt_bytes_read, buf_size);
+	memcpy(buf, &session->decrypt_frame[session->decrypt_bytes_read], bytes);
+	session->decrypt_bytes_read += bytes;
 	return bytes;
 }
 
@@ -179,11 +174,10 @@ int hap_httpd_send(httpd_handle_t hd, int sockfd, const char *buf, unsigned buf_
 
 int hap_httpd_recv(httpd_handle_t hd, int sockfd, char *buf, unsigned buf_len, int flags)
 {
-	static hap_decrypt_frame_t decrypt_frame;
 	hap_secure_session_t *session = httpd_sess_get_ctx(hap_priv.server, sockfd);
 	if (session) {
 		if (session->state == STATE_VERIFIED) {
-			return hap_decrypt_data(&decrypt_frame, session, buf, buf_len,
+			return hap_decrypt_data(session, buf, buf_len,
 					hap_httpd_raw_recv, &sockfd);
 		} else {
 			/* If the session state is invalid, we return an error.
@@ -195,5 +189,5 @@ int hap_httpd_recv(httpd_handle_t hd, int sockfd, char *buf, unsigned buf_len, i
 			return HAP_FAIL;
 		}
 	}
-	return recv(sockfd, buf, buf_len, sockfd);
+	return recv(sockfd, buf, buf_len, flags);
 }

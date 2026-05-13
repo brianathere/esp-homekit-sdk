@@ -31,6 +31,7 @@
 #include <esp_hap_pair_common.h>
 #include <esp_hap_mdns.h>
 #include <esp_hap_secure_message.h>
+#include <sodium/crypto_sign_ed25519.h>
 #include <esp_http_server.h>
 
 #define HAP_KEYSTORE_NAMESPACE_HAPMAIN  "hap_main"
@@ -42,6 +43,7 @@
 
 #define HAP_ACC_ID_LEN		18 /* AA:BB:CC:XX:YY:ZZ\0 */
 #define ED_KEY_LEN		32
+#define ED_SECRET_KEY_LEN	crypto_sign_ed25519_SECRETKEYBYTES
 #define HAP_SW_TOKEN_MAX_LEN        1200
 
 
@@ -54,7 +56,7 @@ typedef struct {
     char setup_id[SETUP_ID_LEN + 1];
     uint8_t setup_hash[SETUP_HASH_LEN];
     char setup_hash_str[SETUP_HASH_LEN * 2 + 1];
-	uint8_t ltska[ED_KEY_LEN];
+	uint8_t ltska[ED_SECRET_KEY_LEN];
 	uint8_t ltpka[ED_KEY_LEN];
 	hap_cid_t cid;
 	hap_ctrl_data_t controllers[HAP_MAX_CONTROLLERS];

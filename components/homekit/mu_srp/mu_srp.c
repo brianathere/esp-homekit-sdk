@@ -390,6 +390,8 @@ int mu_srp_get_session_key(mu_srp_handle_t *hd, char *bytes_A, int len_A, char *
 	hd->A = mu_bn_new_from_bin(bytes_A, len_A);
 	if (! hd->A)
 		goto error;
+	if (mu_bn_is_zero(hd->A) || (mu_bn_cmp(hd->A, hd->n) >= 0))
+		goto error;
 	u = calculate_u(hd, bytes_A, len_A);
 	if (! u)
 		goto error;

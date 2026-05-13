@@ -169,11 +169,17 @@ int hkdfExpand(SHAversion whichSha, const uint8_t prk[ ], int prk_len,
   for (i = 1; i <= N; i++) {
     HMACContext context;
     unsigned char c = i;
-    int ret = hmacReset(&context, whichSha, prk, prk_len) ||
-              hmacInput(&context, T, Tlen) ||
-              hmacInput(&context, info, info_len) ||
-              hmacInput(&context, &c, 1) ||
-              hmacResult(&context, T);
+    int ret = hmacReset(&context, whichSha, prk, prk_len);
+    if (ret != shaSuccess) return ret;
+    if (Tlen > 0) {
+      ret = hmacInput(&context, T, Tlen);
+      if (ret != shaSuccess) return ret;
+    }
+    ret = hmacInput(&context, info, info_len);
+    if (ret != shaSuccess) return ret;
+    ret = hmacInput(&context, &c, 1);
+    if (ret != shaSuccess) return ret;
+    ret = hmacResult(&context, T);
     if (ret != shaSuccess) return ret;
     memcpy(okm + where, T,
            (i != N) ? hash_len : (okm_len - where));

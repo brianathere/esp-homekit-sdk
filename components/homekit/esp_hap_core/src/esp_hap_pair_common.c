@@ -41,10 +41,12 @@ int get_tlv_length(uint8_t *buf, int buflen, uint8_t type)
 	int val_len = 0;
 	bool found = false;
 	while (buflen > 0) {
+		if (buflen < 2)
+			return -1;
+		uint8_t len = buf[curlen + 1];
+		if ((buflen - len) < 2)
+			return -1;
 		if (buf[curlen] == type) {
-			uint8_t len = buf[curlen + 1];
-			if ((buflen - len) < 2)
-				return -1;
 			val_len += len;
 			if (len < 255)
 				return val_len;
@@ -54,9 +56,8 @@ int get_tlv_length(uint8_t *buf, int buflen, uint8_t type)
 		} else if (found)
 			return val_len;
 
-		/* buf[curlen +1] will give the Length */
-		buflen -= (2 + buf[curlen + 1]);
-		curlen += (2 + buf[curlen + 1]);
+		buflen -= (2 + len);
+		curlen += (2 + len);
 	}
 	return -1;
 }
@@ -68,11 +69,15 @@ int get_value_from_tlv(uint8_t *buf, int buflen, uint8_t type, void *val, int va
 	int val_len = 0;
 	bool found = false;
 	while (buflen > 0) {
+		if (buflen < 2)
+			return -1;
+		uint8_t len = buf[curlen + 1];
+		if ((buflen - len) < 2)
+			return -1;
 		if (buf[curlen] == type) {
-			uint8_t len = buf[curlen + 1];
-			if ((val_size < len) || ((buflen - len) < 2))
+			if (val_size < len)
 				return -1;
-			memcpy(val + val_len, &buf[curlen + 2], len);
+			memcpy((uint8_t *)val + val_len, &buf[curlen + 2], len);
 			val_len += len;
 			val_size -= len;
 			if (len < 255)
@@ -83,9 +88,8 @@ int get_value_from_tlv(uint8_t *buf, int buflen, uint8_t type, void *val, int va
 		} else if (found)
 			return val_len;
 
-		/* buf[curlen +1] will give the Length */
-		buflen -= (2 + buf[curlen + 1]);
-		curlen += (2 + buf[curlen + 1]);
+		buflen -= (2 + len);
+		curlen += (2 + len);
 	}
 	return -1;
 }

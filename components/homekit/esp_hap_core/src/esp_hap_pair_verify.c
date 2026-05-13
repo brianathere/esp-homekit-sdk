@@ -314,6 +314,11 @@ static int hap_pair_verify_process_finish(pair_verify_ctx_t *pv_ctx, uint8_t *bu
 		return HAP_FAIL;
 	}
 	ESP_MFI_DEBUG(ESP_MFI_DEBUG_INFO, "Pair Verify M3 Received");
+	if (edata_len < POLY_AUTHTAG_LEN) {
+		ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Encrypted data shorter than auth tag");
+		hap_prepare_error_tlv(STATE_M4, kTLVError_Authentication, buf, bufsize, outlen);
+		return HAP_FAIL;
+	}
 
     /* Decrypt the received data to get the subTLV */
     uint8_t newnonce[12];
@@ -333,12 +338,18 @@ static int hap_pair_verify_process_finish(pair_verify_ctx_t *pv_ctx, uint8_t *bu
     unsigned char ed_sign[64];
 	char ctrl_id[HAP_CTRL_ID_LEN];
 	memset(ctrl_id, 0, sizeof(ctrl_id));
-	if ((get_value_from_tlv(edata, edata_len, kTLVType_Identifier,
-					ctrl_id, sizeof(ctrl_id)) < 0) ||
+	int ctrl_id_len;
+	if (((ctrl_id_len = get_value_from_tlv(edata, edata_len, kTLVType_Identifier,
+					ctrl_id, sizeof(ctrl_id))) < 0) ||
 			(get_value_from_tlv(edata, edata_len, kTLVType_Signature,
-					ed_sign, sizeof(ed_sign)) < 0)) {
+					ed_sign, sizeof(ed_sign)) != sizeof(ed_sign))) {
 		ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Wrong subTLV received");
 		hap_prepare_error_tlv(STATE_M4, kTLVError_Unknown, buf, bufsize, outlen);
+		return HAP_FAIL;
+	}
+	if ((ctrl_id_len <= 0) || (ctrl_id_len >= HAP_CTRL_ID_LEN)) {
+		ESP_MFI_DEBUG(ESP_MFI_DEBUG_ERR, "Invalid controller identifier length");
+		hap_prepare_error_tlv(STATE_M4, kTLVError_Authentication, buf, bufsize, outlen);
 		return HAP_FAIL;
 	}
 
